@@ -194,12 +194,13 @@ struct ContextMapping {
 
 static ContextMapping g_config[static_cast<int>(MenuContext::Count)];
 static float g_stickMagnitude = 0.95f;
-static bool g_invertMapStickX    = true;
-static bool g_invertMapStickY    = true;
-static bool g_invertPipboyLeftX  = false;
-static bool g_invertPipboyLeftY  = false;
-static bool g_invertPipboyRightX = false;
-static bool g_invertPipboyRightY = false;
+static bool g_invertMapStickX          = true;
+static bool g_invertMapStickY          = true;
+static bool g_invertPipboyLeftX        = false;
+static bool g_invertPipboyLeftY        = false;
+static bool g_invertPipboyRightX       = false;
+static bool g_invertPipboyRightY       = false;
+static bool g_mirrorRightStickSubMenus = true;
 
 static TargetAction ParseAction(const char* str) {
     if (!str || !*str) return TargetAction::None;
@@ -334,12 +335,14 @@ static void LoadConfig() {
     g_invertMapStickY    = GetPrivateProfileIntA("PipboyMenu", "bInvertMapStickY",   1, iniPath) != 0;
     g_invertPipboyLeftX  = GetPrivateProfileIntA("PipboyMenu", "bInvertLeftStickX",  0, iniPath) != 0;
     g_invertPipboyLeftY  = GetPrivateProfileIntA("PipboyMenu", "bInvertLeftStickY",  0, iniPath) != 0;
-    g_invertPipboyRightX = GetPrivateProfileIntA("PipboyMenu", "bInvertRightStickX", 0, iniPath) != 0;
-    g_invertPipboyRightY = GetPrivateProfileIntA("PipboyMenu", "bInvertRightStickY", 0, iniPath) != 0;
+    g_invertPipboyRightX       = GetPrivateProfileIntA("PipboyMenu", "bInvertRightStickX", 0, iniPath) != 0;
+    g_invertPipboyRightY       = GetPrivateProfileIntA("PipboyMenu", "bInvertRightStickY", 0, iniPath) != 0;
+    g_mirrorRightStickSubMenus = GetPrivateProfileIntA("OtherMenu",  "bMirrorRightStickInSubMenus", 1, iniPath) != 0;
 
-    Log("[Config] Loaded %s (bDebugLog=%d, fStickMagnitude=%.2f, invertMap=(%d,%d))",
+    Log("[Config] Loaded %s (bDebugLog=%d, fStickMagnitude=%.2f, invertMap=(%d,%d), mirrorSubMenuRStick=%d)",
         iniPath, g_debugLog ? 1 : 0, g_stickMagnitude,
-        g_invertMapStickX ? 1 : 0, g_invertMapStickY ? 1 : 0);
+        g_invertMapStickX ? 1 : 0, g_invertMapStickY ? 1 : 0,
+        g_mirrorRightStickSubMenus ? 1 : 0);
 }
 
 // ============================================================================
@@ -381,29 +384,49 @@ static bool IsPipboyMapTabActive() {
 static std::mutex g_menuMutex;
 static std::unordered_set<std::string> g_openMenus;
 static std::atomic<int> g_activeContext{ static_cast<int>(MenuContext::Gameplay) };
+static std::atomic<bool> g_mirrorRightStickActive{ false };
+static std::atomic<float> g_mirroredRightStickX{ 0.0f };
+static std::atomic<float> g_mirroredRightStickY{ 0.0f };
 static std::atomic<bool> g_menuSinkRegistered{ false };
 
 static void UpdateActiveContextLocked() {
     MenuContext ctx = MenuContext::Gameplay;
 
     // Modal / overlay menus (including TerminalMenu when bRenderTerminalOnPipboyOnly=1,
-    // holotapes, pause, message boxes, and perk/level-up screens opened from the Pip-Boy)
-    // must take priority over PipboyMenu so Pip-Boy MAP stick inversion never leaks into them.
+    // holotapes, pause, message boxes, confirmations, caravan/quantity pickers, and perk/level-up
+    // screens opened from the Pip-Boy) must take priority over PipboyMenu so Pip-Boy MAP stick
+    // inversion never leaks into them.
+    const bool subMenuDialogOpen =
+        g_openMenus.count("MessageBoxMenu") || g_openMenus.count("ExamineConfirmMenu") ||
+        g_openMenus.count("Workshop_CaravanMenu") || g_openMenus.count("QuantityMenu") ||
+        g_openMenus.count("PauseMenu") || g_openMenus.count("SleepWaitMenu") ||
+        g_openMenus.count("DialogueMenu") || g_openMenus.count("BookMenu") ||
+        g_openMenus.count("MainMenu") || g_openMenus.count("TerminalMenu") ||
+        g_openMenus.count("TerminalHolotapeMenu") || g_openMenus.count("PipboyHolotapeMenu") ||
+        g_openMenus.count("SPECIALMenu");
+
     if (g_openMenus.count("ContainerMenu") || g_openMenus.count("BarterMenu")) {
         ctx = MenuContext::ContainerMenu;
-    } else if (g_openMenus.count("TerminalMenu") || g_openMenus.count("TerminalHolotapeMenu") ||
-               g_openMenus.count("PauseMenu") || g_openMenus.count("MessageBoxMenu") ||
-               g_openMenus.count("LevelUpMenu") || g_openMenus.count("LockpickingMenu") ||
-               g_openMenus.count("BookMenu") || g_openMenus.count("SleepWaitMenu")) {
+    } else if (subMenuDialogOpen || g_openMenus.count("LevelUpMenu") || g_openMenus.count("LockpickingMenu")) {
         ctx = MenuContext::OtherMenu;
     } else if (g_openMenus.count("PipboyMenu")) {
         ctx = MenuContext::PipboyMenu;
-    } else if (g_openMenus.count("WorkshopMenu") || g_openMenus.count("CraftingMenu") || g_openMenus.count("CookingMenu")) {
+    } else if (g_openMenus.count("WorkshopMenu") || g_openMenus.count("CraftingMenu") ||
+               g_openMenus.count("CookingMenu") || g_openMenus.count("ExamineMenu")) {
         ctx = MenuContext::WorkshopMenu;
-    } else if (g_openMenus.count("DialogueMenu") || g_openMenus.count("MainMenu") ||
-               g_openMenus.count("VATSMenu") || g_openMenus.count("FavoritesMenu") ||
+    } else if (g_openMenus.count("VATSMenu") || g_openMenus.count("FavoritesMenu") ||
                g_openMenus.count("LooksMenu")) {
         ctx = MenuContext::OtherMenu;
+    }
+
+    const bool shouldMirror = g_mirrorRightStickSubMenus && subMenuDialogOpen &&
+                              ctx == MenuContext::OtherMenu &&
+                              !g_openMenus.count("LockpickingMenu") &&
+                              !g_openMenus.count("LevelUpMenu");
+    g_mirrorRightStickActive.store(shouldMirror, std::memory_order_release);
+    if (!shouldMirror) {
+        g_mirroredRightStickX.store(0.0f, std::memory_order_relaxed);
+        g_mirroredRightStickY.store(0.0f, std::memory_order_relaxed);
     }
 
     g_activeContext.store(static_cast<int>(ctx), std::memory_order_release);
@@ -698,6 +721,53 @@ static void ProcessControllerState(bool isLeftHand, VRControllerState_t* st) {
     }
 
     bool modified = false;
+
+    // In all menus, ensure the Vive-legacy thumbstick touch bit (kBtn_Axis0) is set whenever
+    // a physical thumbstick is deflected, so sub-menus that gate axis reads on touch always respond.
+    constexpr float kStickDeadzone = 0.15f;
+    if (ctxIdx != static_cast<int>(MenuContext::Gameplay)) {
+        if (std::fabs(st->rAxis[0].x) > kStickDeadzone || std::fabs(st->rAxis[0].y) > kStickDeadzone) {
+            if (!(st->ulButtonTouched & BitMask(kBtn_Axis0))) {
+                st->ulButtonTouched |= BitMask(kBtn_Axis0);
+                modified = true;
+            }
+        }
+    }
+
+    // Mirror Right Stick -> Left Stick in dialog/confirmation sub-menus (MessageBoxMenu, fast travel
+    // popups, Pause, Dialogue, Caravan/Quantity pickers, etc.) where FO4VR only reads the Left Stick.
+    // Right Stick is zeroed while mirrored so menus that also listen to Right Stick never double-scroll.
+    if (g_mirrorRightStickActive.load(std::memory_order_acquire)) {
+        if (!isLeftHand) {
+            const float rx = st->rAxis[0].x;
+            const float ry = st->rAxis[0].y;
+            if (std::fabs(rx) > kStickDeadzone || std::fabs(ry) > kStickDeadzone) {
+                g_mirroredRightStickX.store(rx, std::memory_order_relaxed);
+                g_mirroredRightStickY.store(ry, std::memory_order_relaxed);
+                st->rAxis[0].x = 0.0f;
+                st->rAxis[0].y = 0.0f;
+                st->ulButtonTouched &= ~BitMask(kBtn_Axis0);
+                modified = true;
+            } else {
+                g_mirroredRightStickX.store(0.0f, std::memory_order_relaxed);
+                g_mirroredRightStickY.store(0.0f, std::memory_order_relaxed);
+            }
+        } else {
+            const bool leftNeutral = std::fabs(st->rAxis[0].x) < kStickDeadzone &&
+                                     std::fabs(st->rAxis[0].y) < kStickDeadzone;
+            if (leftNeutral) {
+                const float rx = g_mirroredRightStickX.load(std::memory_order_relaxed);
+                const float ry = g_mirroredRightStickY.load(std::memory_order_relaxed);
+                if (std::fabs(rx) > kStickDeadzone || std::fabs(ry) > kStickDeadzone) {
+                    st->rAxis[0].x = rx;
+                    st->rAxis[0].y = ry;
+                    st->ulButtonTouched |= BitMask(kBtn_Axis0);
+                    modified = true;
+                }
+            }
+        }
+    }
+
     if (next != 0) {
         const auto& mapping = g_config[ctxIdx].map;
         for (int b = 0; b < static_cast<int>(FrameButton::Count); ++b) {
@@ -707,11 +777,11 @@ static void ProcessControllerState(bool isLeftHand, VRControllerState_t* st) {
                 }
             }
         }
+    }
 
-        if (modified) {
-            static std::atomic<uint32_t> s_synthPacketOffset{ 0 };
-            st->unPacketNum += (++s_synthPacketOffset & 0xFFFFu);
-        }
+    if (modified) {
+        static std::atomic<uint32_t> s_synthPacketOffset{ 0 };
+        st->unPacketNum += (++s_synthPacketOffset & 0xFFFFu);
     }
 
     if (g_debugLog) {
