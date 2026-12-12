@@ -386,18 +386,23 @@ static std::atomic<bool> g_menuSinkRegistered{ false };
 static void UpdateActiveContextLocked() {
     MenuContext ctx = MenuContext::Gameplay;
 
+    // Modal / overlay menus (including TerminalMenu when bRenderTerminalOnPipboyOnly=1,
+    // holotapes, pause, message boxes, and perk/level-up screens opened from the Pip-Boy)
+    // must take priority over PipboyMenu so Pip-Boy MAP stick inversion never leaks into them.
     if (g_openMenus.count("ContainerMenu") || g_openMenus.count("BarterMenu")) {
         ctx = MenuContext::ContainerMenu;
+    } else if (g_openMenus.count("TerminalMenu") || g_openMenus.count("TerminalHolotapeMenu") ||
+               g_openMenus.count("PauseMenu") || g_openMenus.count("MessageBoxMenu") ||
+               g_openMenus.count("LevelUpMenu") || g_openMenus.count("LockpickingMenu") ||
+               g_openMenus.count("BookMenu") || g_openMenus.count("SleepWaitMenu")) {
+        ctx = MenuContext::OtherMenu;
     } else if (g_openMenus.count("PipboyMenu")) {
         ctx = MenuContext::PipboyMenu;
     } else if (g_openMenus.count("WorkshopMenu") || g_openMenus.count("CraftingMenu") || g_openMenus.count("CookingMenu")) {
         ctx = MenuContext::WorkshopMenu;
-    } else if (g_openMenus.count("PauseMenu") || g_openMenus.count("DialogueMenu") ||
-               g_openMenus.count("TerminalMenu") || g_openMenus.count("MessageBoxMenu") ||
-               g_openMenus.count("MainMenu") || g_openMenus.count("VATSMenu") ||
-               g_openMenus.count("FavoritesMenu") || g_openMenus.count("SleepWaitMenu") ||
-               g_openMenus.count("LevelUpMenu") || g_openMenus.count("LooksMenu") ||
-               g_openMenus.count("BookMenu") || g_openMenus.count("LockpickingMenu")) {
+    } else if (g_openMenus.count("DialogueMenu") || g_openMenus.count("MainMenu") ||
+               g_openMenus.count("VATSMenu") || g_openMenus.count("FavoritesMenu") ||
+               g_openMenus.count("LooksMenu")) {
         ctx = MenuContext::OtherMenu;
     }
 
