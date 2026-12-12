@@ -9,4 +9,5 @@ out/
 *.obj
 *.lib
 *.exp
+mod/SteamFrameControls/F4SE/Plugins/SteamFrameControls.dll
 SteamFrameControls-MO2.zip
