@@ -194,8 +194,8 @@ struct ContextMapping {
 
 static ContextMapping g_config[static_cast<int>(MenuContext::Count)];
 static float g_stickMagnitude = 0.95f;
-static bool g_invertMapStickX          = true;
-static bool g_invertMapStickY          = true;
+static bool g_invertMapStickX          = false;
+static bool g_invertMapStickY          = false;
 static bool g_invertPipboyLeftX        = false;
 static bool g_invertPipboyLeftY        = false;
 static bool g_invertPipboyRightX       = false;
@@ -331,8 +331,8 @@ static void LoadConfig() {
         }
     }
 
-    g_invertMapStickX    = GetPrivateProfileIntA("PipboyMenu", "bInvertMapStickX",   1, iniPath) != 0;
-    g_invertMapStickY    = GetPrivateProfileIntA("PipboyMenu", "bInvertMapStickY",   1, iniPath) != 0;
+    g_invertMapStickX          = GetPrivateProfileIntA("PipboyMenu", "bInvertMapStickX",   0, iniPath) != 0;
+    g_invertMapStickY          = GetPrivateProfileIntA("PipboyMenu", "bInvertMapStickY",   0, iniPath) != 0;
     g_invertPipboyLeftX  = GetPrivateProfileIntA("PipboyMenu", "bInvertLeftStickX",  0, iniPath) != 0;
     g_invertPipboyLeftY  = GetPrivateProfileIntA("PipboyMenu", "bInvertLeftStickY",  0, iniPath) != 0;
     g_invertPipboyRightX       = GetPrivateProfileIntA("PipboyMenu", "bInvertRightStickX", 0, iniPath) != 0;
@@ -396,31 +396,37 @@ static void UpdateActiveContextLocked() {
     // holotapes, pause, message boxes, confirmations, caravan/quantity pickers, and perk/level-up
     // screens opened from the Pip-Boy) must take priority over PipboyMenu so Pip-Boy MAP stick
     // inversion never leaks into them.
-    const bool subMenuDialogOpen =
+    const bool modalConfirmMenuOpen =
         g_openMenus.count("MessageBoxMenu") || g_openMenus.count("ExamineConfirmMenu") ||
-        g_openMenus.count("Workshop_CaravanMenu") || g_openMenus.count("QuantityMenu") ||
+        g_openMenus.count("Workshop_CaravanMenu") || g_openMenus.count("QuantityMenu");
+
+    const bool otherOverlayMenuOpen =
+        modalConfirmMenuOpen ||
         g_openMenus.count("PauseMenu") || g_openMenus.count("SleepWaitMenu") ||
-        g_openMenus.count("DialogueMenu") || g_openMenus.count("BookMenu") ||
-        g_openMenus.count("MainMenu") || g_openMenus.count("TerminalMenu") ||
-        g_openMenus.count("TerminalHolotapeMenu") || g_openMenus.count("PipboyHolotapeMenu") ||
-        g_openMenus.count("SPECIALMenu");
+        g_openMenus.count("BookMenu") || g_openMenus.count("MainMenu") ||
+        g_openMenus.count("TerminalMenu") || g_openMenus.count("TerminalHolotapeMenu") ||
+        g_openMenus.count("PipboyHolotapeMenu") || g_openMenus.count("SPECIALMenu") ||
+        g_openMenus.count("LevelUpMenu") || g_openMenus.count("LockpickingMenu");
 
     if (g_openMenus.count("ContainerMenu") || g_openMenus.count("BarterMenu")) {
         ctx = MenuContext::ContainerMenu;
-    } else if (subMenuDialogOpen || g_openMenus.count("LevelUpMenu") || g_openMenus.count("LockpickingMenu")) {
+    } else if (otherOverlayMenuOpen) {
         ctx = MenuContext::OtherMenu;
     } else if (g_openMenus.count("PipboyMenu")) {
         ctx = MenuContext::PipboyMenu;
     } else if (g_openMenus.count("WorkshopMenu") || g_openMenus.count("CraftingMenu") ||
                g_openMenus.count("CookingMenu") || g_openMenus.count("ExamineMenu")) {
         ctx = MenuContext::WorkshopMenu;
-    } else if (g_openMenus.count("VATSMenu") || g_openMenus.count("FavoritesMenu") ||
-               g_openMenus.count("LooksMenu")) {
+    } else if (g_openMenus.count("DialogueMenu") || g_openMenus.count("VATSMenu") ||
+               g_openMenus.count("FavoritesMenu") || g_openMenus.count("LooksMenu")) {
         ctx = MenuContext::OtherMenu;
     }
 
-    const bool shouldMirror = g_mirrorRightStickSubMenus && subMenuDialogOpen &&
+    // Only mirror Right Stick -> Left Stick in strict confirmation/picker sub-menus where
+    // Right Stick has no native function. Never touch DialogueMenu (which natively uses Right Stick!).
+    const bool shouldMirror = g_mirrorRightStickSubMenus && modalConfirmMenuOpen &&
                               ctx == MenuContext::OtherMenu &&
+                              !g_openMenus.count("DialogueMenu") &&
                               !g_openMenus.count("LockpickingMenu") &&
                               !g_openMenus.count("LevelUpMenu");
     g_mirrorRightStickActive.store(shouldMirror, std::memory_order_release);
